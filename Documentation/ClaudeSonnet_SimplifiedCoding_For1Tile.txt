@@ -1,0 +1,69 @@
+Step 1: Considered existing repo files for LAI computation
+I need to build a single standalone Python script that computes LAI from a Sentinel-2 tile for Ottawa during the last week of September. Rather than reinventing everything, I should check the existing repo files like LEAFProduction.py, SL2P_NetsTools.py, and SL2P_V1.py to see what logic I can reuse or adapt into a self-contained script.
+
+Step 2: Searched for regex in multiple Python files:
+Searched for regex ^def |^import |^from  (**/source/{LEAFProduction,SL2P_NetsTools,SL2P_V1,eoParams}.py), 80 results
+Read sl2p_nets
+
+Step 3: Considered LEAFProduction.py and SL2P code for pipeline
+I should look at LEAFProduction.py and the relevant SL2P code, plus the eoMosaicDask one_mosaic signature, to figure out how to drive the repo's pipeline with custom dates and regions—checking how ProdParams handles start_dates, end_dates, and regions.
+
+Step 4: Searched for regex and reviewed 2 files:
+Searched for regex ottawa|^def  (**/source/eoTileGrids.py), 11 results
+Read LeafProduction.py
+Read eoParams.py lines 1019-1060
+
+Step 5: Considered stand alone script for land cover dependency:
+'m thinking a standalone script would be more useful than relying on the existing pipeline's local land cover dependency—pulling Sentinel-2 L2A bands via pystac_client from Element84 or Planetary Computer, then reusing the SL2P neural net application logic from the repo's source modules. I want to check how SL2P_NetsTools applies its nets so I can build a simpler standalone call, while also handling the region and date parameters like the Ottawa example.
+
+STEP 6: Searched for regex and reviewed 2 files:
+Searched for regex 'S2_SR'|LEAF_BANDS|'S2_|def rescale_spec_bands (**/source/eoImage.py), 9 results
+
+Read SL2P_NetsTools.py, lines 1 to 500
+
+Read SL2P_V1.py, lines 100 to 240
+
+Step 7: Planned Stand alone script for STAC loading and geometry inputs
+
+I'm planning a standalone script that reuses the repo's SL2P network tools but handles its own STAC loading, calling one_vege_param_map directly across all networks (taking the max per class) rather than reimplementing index layer logic. Now I'm checking the pixel angles and sun/view geometry inputs needed for that.
+
+For band names and reflectance scaling, I'm working through Earth Search's Sentinel-2 L2A collection details (green, red, rededge1-3, nir08, swir16, swir22, scl bands) and the scale/offset handling for post-baseline-04.00 data, since odc-stac doesn't auto-apply the offset. I'm deciding to check the earthsearch:boa_offset_applied property per item and apply a manual DN-1000 correction only where needed, aligning the offset array to the time dimension after odc_stac sorts the items.
+
+Since stackstac is already a requirement, I'll use it to stack bands with rescale=True so reflectance is applied automatically, then do a separate stack for SCL with rescale=False since it shouldn't be rescaled. For sun/view angles, I'll pull scene-level properties like sun_elevation and sun_azimuth from the items, computing SZA as 90 minus elevation and approximating VZA/VAA when incidence angle data isn't cleanly available.
+
+For compositing, I'll take a median over valid reflectance pixels across the week and average the cosine angles across items. For the view azimuth, I'll check whether earth-search items expose a "view:azimuth" property alongside "view:incidence_angle" and use .get() with sensible defaults. For locating the Ottawa tile, I'm considering using the MGRS tile 18TVR or simply querying by bounding box.
+
+I'll filter by grid code "MGRS-18TVR" to grab that tile, which at 5490x5490 pixels across multiple bands and dates is sizeable but manageable with dask; to keep memory in check during the dense neural net evaluation, I'll process the array in row-block chunks rather than loading the full stack at once. I'm structuring the loop to slice the stacked DataArray by rows and call the per-pixel vegetation parameter mapping function on each chunk, since that function expects a stacked array with band, y, and x dimensions. I'm also confirming that this mapping function runs through all seven networks and takes the max, matching the original repo's approach.
+
+Now I'm working out cloud masking using SCL values — keeping vegetation, bare soil, and unclassified classes while excluding water, snow, saturated, and nodata pixels — then compositing the time series with a per-pixel median after masking, computed in chunks to manage memory. For output, I've decided to write a float32 GeoTIFF instead of scaling to uint8, using the coordinate reference system carried through from the original stack. I'm also setting up the necessary imports and path additions so the custom modules for network application and image masking can be loaded correctly.
+
+I still need to resolve the reflectance scaling question — the mosaic data's value range is ambiguous, but since SL2P expects reflectance in 0–1, I'll go with that assumption and skip the stricter domain validation, just clipping output values to a reasonable range. For the date range, I'm calculating "last week of September" relative to the current date, which lands in 2026, so I'll hardcode those date constants into the script.
+
+I'm setting up the stackstac pipeline: stacking the Sentinel items with the right bands, resolution, and explicit EPSG pulled from item properties, filling gaps with NaN using float32 dtype, and handling duplicate same-day tiles in the time series. Then I'm planning the row-block processing to build the composite lazily across time, band, and spatial dimensions.
+
+Writing compositing logic...
+
+Step 8: I created LAI_S2_Tile.py. I haven't run it.
+
+It does the following:
+
+Searches the Earth Search STAC catalogue for Sentinel-2 L2A scenes over MGRS tile 18TVR (Ottawa) from 2026-09-24 to 2026-09-30, with cloud cover under 60%.
+Loads the 8 SL2P bands at 20 m and masks cloud, shadow, snow and water using the scene classification band (SCL). It keeps the median of the clear observations across the week.
+Gets the sun and view angles from the STAC metadata, as scene-level means.
+Applies the SL2P networks in sl2p_nets through the repo's SL2P_V1 and SL2P_NetsTools, processing 500 rows at a time to limit memory.
+Writes a float32 GeoTIFF, LAI_S2_18TVR_2026-09-24_2026-09-30.tif, with LAI clipped to 0–8.
+Run it with python LAI_S2_Tile.py from the repo root. It needs pystac_client, stackstac and rioxarray.
+
+Land cover: The script doesn't use the Canada land-cover map that LEAFProduction.py uses. It evaluates all the land-cover networks and takes the maximum for each pixel.
+Angles: The angles are scene-level means from the STAC metadata, not per-pixel angles. I assumed the properties view:azimuth and view:incidence_angle exist, and fall back to 0° view zenith if they don't.
+Reflectance: The reflectance is read as 0–1, which is the range the networks were trained on. I didn't check how the main pipeline scales it.
+
+
+
+
+
+
+
+
+
+

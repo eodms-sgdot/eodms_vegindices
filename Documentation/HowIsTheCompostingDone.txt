@@ -1,0 +1,11 @@
+Searched for regex `SCL_VALID|clear|median|refl|raw|ROWS_PER_BLOCK|groupby` (`**/LAI_S2_Tile.py`), 13 results
+
+The compositing is a per-pixel temporal median of cloud-free observations. It works in these steps:
+
+1. **Scene stack (lines 79-80):** `odc.stac.load(...)` lazily loads every scene as its own time slice. `groupby='id'` keeps scenes separate instead of merging by date. Nothing is downloaded until `.compute()`.
+2. **Reflectance (lines 84-85):** the 8 bands are stacked into a `(time, band, y, x)` array. Raw digital numbers are converted to reflectance with the scale and offset, and DN 0 (nodata) becomes NaN.
+3. **Clear-pixel mask (lines 44 and 88):** `SCL_VALID = [4, 5, 7]` keeps vegetation, bare soil and unclassified pixels. `clear` is True where the scene classification band matches those values. Cloud, shadow, snow, water and saturated pixels are excluded.
+4. **The composite itself (line 101):** inside the block loop (lines 99-101), `.where(clear...)` turns masked pixels into NaN, and `.median('time', skipna=True)` takes, for each pixel and band, the median of the remaining clear observations across scenes. A pixel with no clear observation becomes NaN. That also explains the "All-NaN slice" warning you saw.
+5. **Block processing (lines 31, 99-100):** the median is computed 500 rows at a time. Only the current block is downloaded and held in memory.
+
+With only 2 scenes, the median is just the mean of the two clear values. The temporal median also ignores outliers, such as leftover haze. The method doesn't choose a best scene per pixel by date, as the main pipeline's mosaic does.

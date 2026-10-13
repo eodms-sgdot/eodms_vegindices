@@ -1,0 +1,21 @@
+The neural-network parts of LAI_S2_Tile.py are these:
+
+Loading the networks
+
+Lines 19-20 import SL2P_V1 (model files and options) and SL2P_NetsTools (the network math).
+Line 92 SL2P_V1.make_DS_options(...) loads the pickled coefficients from sl2p_nets.
+Line 93 NT.makeModels(DS_Options) builds the network weights for every product and land-cover class.
+Line 94 SL2P_V1.make_VP_options(p) gets the product settings: network ID, valid output range and scale factor.
+Preparing the inputs
+
+Lines 61-70, mean_cos_angles(), compute the three angle inputs the networks need.
+Line 104 builds the angle layers as constant arrays.
+Lines 105-107 concatenate the angle layers and the 8 reflectance bands, in the order the networks expect, into stacked.
+Running the networks
+
+Lines 110-111 are the actual prediction. NT.one_vege_param_map(nets, VP, stacked, None) runs each network over the block and keeps the maximum across the land-cover networks.
+The line after that clips the result to the product's valid range.
+Everything else in the script is data loading, cloud masking, compositing and writing the GeoTIFFs.
+
+Inside SL2P_NetsTools.py, applyNet is the forward pass. It does input scaling, then a tansig hidden layer, then a second layer, then output scaling. It is a small two-layer network written with plain numpy matrix operations, with no deep-learning framework.
+
