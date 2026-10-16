@@ -12,8 +12,13 @@ import pystac_client
 import odc.stac
 import rioxarray  # noqa: F401  (registers the .rio accessor)
 
-ROOT = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(ROOT, 'source'))
+# now we have this code inside source, so these two lines are replaced with following three lines
+#ROOT = os.path.dirname(os.path.abspath(__file__))
+#sys.path.insert(0, os.path.join(ROOT, 'source')) 
+
+SOURCE_DIR = Path(__file__).resolve().parent
+ROOT = SOURCE_DIR.parent
+sys.path.insert(0, str(SOURCE_DIR))
 
 import SL2P_V1 as SL2P_V1
 import SL2P_NetsTools as NT

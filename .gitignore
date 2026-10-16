@@ -1,5 +1,7 @@
 leaf_py312/
 Result_Images/
 sentinel_2_data/
+.ipynb_checkpoints/
 source/.ipynb_checkpoints/
 source/__pycache__
+/.ipynb_checkpoints
