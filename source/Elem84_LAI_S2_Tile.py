@@ -23,7 +23,7 @@ import pandas as pd
 # User settings
 # ----------------------------------------------------------------------------------------------------------
 MGRS_TILE  = '18TVR'                          # Sentinel-2 tile covering Ottawa
-START, END = '2026-09-24', '2026-09-30'       # last week of September
+START, END = '2026-09-24', '2026-09-27'       # last week of September
 RESOLUTION = 20                               # metres; the S2_SR networks are trained for 20 m
 MAX_CLOUD  = 60                               # scene-level eo:cloud_cover limit (%)
 PRODUCTS   = ['LAI', 'FAPAR', 'FCOVER', 'ALBEDO']

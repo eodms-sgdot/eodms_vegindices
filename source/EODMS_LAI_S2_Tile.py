@@ -1,143 +1,156 @@
-"""Single-tile Sentinel-2 LAI (SL2P) for a one-week window, e.g. Ottawa (MGRS 18TVR), last week of September.
-
-Run from the repo root:  python LAI_S2_Tile.py
-Needs: pystac_client, stackstac, rioxarray, xarray, dask, numpy, pandas and the sl2p_nets/ pickles.
-"""
+"""Search EODMS for Sentinel-2 scenes, create COGs, and run single-tile LAI."""
 import os
+from pathlib import Path
 import sys
 
 import numpy as np
-import xarray as xr
-import pystac_client
-import odc.stac
+import pandas as pd
 import rioxarray  # noqa: F401  (registers the .rio accessor)
+import xarray as xr
+from rasterio.enums import Resampling
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(ROOT, 'source'))
+sys.path.insert(0, ROOT)
 
-#import eoImage as eoIM
 import SL2P_V1
 import SL2P_NetsTools as NT
-import eodms_s2_tools as eodms_s2_tools
-import pandas as pd
-# ----------------------------------------------------------------------------------------------------------
-# User settings
-# ----------------------------------------------------------------------------------------------------------
-MGRS_TILE  = '18TVR'                          # Sentinel-2 tile covering Ottawa
-START, END = '2026-09-24', '2026-09-30'       # last week of September
-RESOLUTION = 20                               # metres; the S2_SR networks are trained for 20 m
-MAX_CLOUD  = 60                               # scene-level eo:cloud_cover limit (%)
-PRODUCTS   = ['LAI', 'FAPAR', 'FCOVER', 'ALBEDO']
-OUT_DIR    = '../Results'
-ROWS_PER_BLOCK = 500                          # limits memory use while applying the networks
-#STAC_URL   = 'https://earth-search.aws.element84.com/v1'
-STAC_URL   = 'https://eodms-sgdot.nrcan-rncan.gc.ca/search/'
-#from eoImage.py
-# 'LEAF_BANDS':['green', 'red', 'rededge1', 'rededge2', 'rededge3', 'nir08', 'swir16', 'swir22'],
-# 'CLOUD': 'CLOUDY_PIXEL_PERCENTAGE',
-# 'SZA': 'view:sun_elevation',
-# 'SAA': 'view:sun_azimuth', 
-# 'VZA': 'view:sun_elevation',            
-# 'VAA': 'view:sun_azimuth',
-# SSR        = eoIM.SSR_META_DICT['S2_SR']
-# BANDS      = SSR['LEAF_BANDS']  
-BANDS      = ['green', 'red', 'rededge1', 'rededge2', 'rededge3', 'nir08', 'swir16', 'swir22']              # green, red, rededge1-3, nir08, swir16, swir22
-SSR        = {'NAME': 'S2_SR', 'LEAF_BANDS': BANDS}   # the only two keys SL2P_V1.make_DS_options uses
-SCL_VALID  = [4, 5, 7]                        # vegetation, bare soil, unclassified
+import eodms_s2_tools
+
+leafProjectName = "Ottawa_Sep_24_29_2026"
+MGRS_TILE = "18TVR"
+START, END = "2026-09-24", "2026-09-27"
+START_DATETIME = f"{START}T00:00:00Z"
+END_DATETIME = f"{END}T23:59:59Z"
+STAC_URL = "https://www.eodms-sgdot.nrcan-rncan.gc.ca/search"
+GEOJSON_PATH = Path(ROOT).parent / "ottawa_urban_boundary.geojson"
+OUTPUT_DIR = Path(ROOT).parent / "Results"
+MAX_CLOUD = 60
+PRODUCTS = ["LAI", "FAPAR", "FCOVER", "ALBEDO"]
+BANDS = ["green", "red", "rededge1", "rededge2", "rededge3", "nir08", "swir16", "swir22"]
+SSR = {"NAME": "S2_SR", "LEAF_BANDS": BANDS}
+SCL_VALID = [4, 5, 7]
+ROWS_PER_BLOCK = 500
+SOURCE_BANDS = ["B03", "B04", "B05", "B06", "B07", "B08", "B11", "B12", "SCL"]
 
 
-def search_items():
-    catalog = pystac_client.Client.open(STAC_URL)
-    search = catalog.search(
-        #collections=['sentinel-2-l2a'],
-        collections=['Sentinel-2'],
-        datetime=f'{START}/{END}',
-        #query={'grid:code': {'eq': f'MGRS-{MGRS_TILE}'}, 'eo:cloud_cover': {'lt': MAX_CLOUD}},
+def same_grid(left, right):
+    return (
+        left.rio.crs == right.rio.crs
+        and left.sizes["x"] == right.sizes["x"]
+        and left.sizes["y"] == right.sizes["y"]
+        and np.array_equal(left.x.values, right.x.values)
+        and np.array_equal(left.y.values, right.y.values)
     )
-    items = list(search.items())
-    if not items:
-        raise SystemExit('No Sentinel-2 scenes found for the given tile and dates.')
-    print(f'STAC URL:', STAC_URL)
-    #print(f'Found {len(items)} scenes:', [i.id for i in items])
-    return items
 
 
-def mean_cos_angles(items):
-    print(f"Calculating mean COS angles for {len(items)} scenes.")
-    """Scene-level mean angles from STAC metadata -> (cosVZA, cosSZA, cosRAA)."""
-    sza = np.mean([90.0 - i.properties['view:sun_elevation'] for i in items])
-    saa = np.mean([i.properties['view:sun_azimuth'] for i in items])
-    vza = np.mean([i.properties.get('view:incidence_angle', 0.0) for i in items])
-    vaa = np.mean([i.properties.get('view:azimuth', saa) for i in items])
+def align_dataset(dataset, template):
+    aligned = {}
+    for name, band in dataset.data_vars.items():
+        if band.rio.crs is None:
+            raise ValueError(f"Band {name!r} has no CRS metadata.")
+        if same_grid(band, template):
+            aligned[name] = band
+        else:
+            aligned[name] = band.rio.reproject_match(template, resampling=Resampling.nearest)
+    return xr.Dataset(aligned)
+
+def mean_cos_angles_from_eodms_scenes(scenes):
+    print(f"Calculating mean COS angles for {len(scenes)} EODMS scenes.")
+    """Scene-level mean angles from EODMS metadata -> (cosVZA, cosSZA, cosRAA)."""
+    sza = np.mean([scene['sza'] for scene in scenes])
+    saa = np.mean([scene['saa'] for scene in scenes])
+    vza = np.mean([scene['vza'] for scene in scenes])
+    vaa = np.mean([scene['vaa'] for scene in scenes])
     print(f"Mean angles (deg): VZA={vza}, SZA={sza}, RAA={saa - vaa}")
     return (np.cos(np.deg2rad(vza)), np.cos(np.deg2rad(sza)), np.cos(np.deg2rad(saa - vaa)))
 
+def run_lai(scene_datasets, tile, start_date, end_date, output_dir, cos_angles):
+    scene_datasets = sorted(scene_datasets, key=lambda entry: entry[0])
+    template = scene_datasets[0][1]["rededge1"]
+    aligned_scenes = []
+    for scene_date, dataset in scene_datasets:
+        dataset = align_dataset(dataset, template)
+        aligned_scenes.append(dataset.expand_dims(time=[pd.Timestamp(scene_date)]))
 
-def main():
-    items = search_items()
-    props = items[0].properties
-    # Earth Search v1 uses 'proj:code' ("EPSG:32618"); older STAC proj extension uses 'proj:epsg'
-    epsg = int(props['proj:epsg']) if 'proj:epsg' in props else int(str(props['proj:code']).split(':')[1])
-    print(f"Using EPSG:{epsg}")
-    # Lazy load of raw DN; stackstac crashes with this pandas version, so odc-stac is used instead
-    #ds = odc.stac.load(items, bands=BANDS + ['scl'], crs=f'EPSG:{epsg}', resolution=RESOLUTION,
-                       #bbox=items[0].bbox, groupby='id', chunks={'x': 1024, 'y': 1024})
-    foldername = r"..\InputCOGImages\Ottawa\S2C_MSIL2A_20260926T155011_N0513_R054_T18TVR_20260926T202610"
-    bandfn_prefix = "T18TVR_20260926T155011_"
-    bandfn_suffix = "_cog.tif"
-    ds_20260926 = eodms_s2_tools.make_ds(foldername, bandfn_prefix, bandfn_suffix)
-    foldername = r"..\InputCOGImages\Ottawa\S2C_MSIL2A_20260929T160041_N0513_R097_T18TVR_20260929T190911"
-    bandfn_prefix = "T18TVR_20260929T160041_"
-    ds_20260929 = eodms_s2_tools.make_ds(foldername, bandfn_prefix, bandfn_suffix)
-    #band_meta = items[0].assets[BANDS[0]].extra_fields['raster:bands'][0]
-    #scale, offset = band_meta.get('scale', 0.0001), band_meta.get('offset', -0.1)
-    ds_20260926 = ds_20260926.expand_dims(time=[pd.Timestamp("2026-09-26")])
-    ds_20260929 = ds_20260929.expand_dims(time=[pd.Timestamp("2026-10-01")])
-    ds = xr.concat([ds_20260926, ds_20260929], dim="time")
-    scale = 0.0001
-    offset = -0.1
-    raw  = ds[BANDS].to_dataarray('band').transpose('time', 'band', 'y', 'x')
-    refl = (raw.astype('float32') * scale + offset).where(raw > 0)  # DN 0 is nodata
+    ds = xr.concat(aligned_scenes, dim="time", join="exact")
+    raw = ds[BANDS].to_dataarray("band").transpose("time", "band", "y", "x")
+    refl = raw.astype("float32").where(raw > 0)
     print(f"Stacked reflectance shape: {refl.shape}")
 
-    clear = ds['scl'].isin(SCL_VALID)
-    #cosVZA, cosSZA, cosRAA = mean_cos_angles(items)
-    cosVZA, cosSZA, cosRAA = 0.9924376535608509, 0.6714913413707143, 0.9034269659530262
-    print("Mean COS Angles:", cosVZA, cosSZA, cosRAA)
-    # SL2P networks (all land-cover networks are evaluated and the maximum is kept, as in the main pipeline)
-    DS_Options = SL2P_V1.make_DS_options(os.path.join(ROOT, 'sl2p_nets'), SSR)
-    print("The DS Options:", DS_Options)
-    nets, _    = NT.makeModels(DS_Options)
-    VPs        = {p: SL2P_V1.make_VP_options(p) for p in PRODUCTS}
+    clear = ds["scl"].isin(SCL_VALID)
+    cos_vza, cos_sza, cos_raa = cos_angles
+    print("Mean COS Angles:", cos_vza, cos_sza, cos_raa)
 
-    ny, nx = refl.sizes['y'], refl.sizes['x']
-    maps   = {p: np.full((ny, nx), np.nan, dtype='float32') for p in PRODUCTS}
+    network_dir = Path(ROOT).parent / "sl2p_nets"
+    ds_options = SL2P_V1.make_DS_options(str(network_dir), SSR)
+    nets, _ = NT.makeModels(ds_options)
+    vps = {product: SL2P_V1.make_VP_options(product) for product in PRODUCTS}
+
+    ny, nx = refl.sizes["y"], refl.sizes["x"]
+    maps = {product: np.full((ny, nx), np.nan, dtype="float32") for product in PRODUCTS}
     print(f"Processing image of size {ny}x{nx}")
     for y0 in range(0, ny, ROWS_PER_BLOCK):
-        sl = slice(y0, min(y0 + ROWS_PER_BLOCK, ny))
-        comp = refl.isel(y=sl).where(clear.isel(y=sl)).median('time', skipna=True).compute()  # (band, y, x)
-        h, w = comp.sizes['y'], comp.sizes['x']
+        rows = slice(y0, min(y0 + ROWS_PER_BLOCK, ny))
+        composite = refl.isel(y=rows).where(clear.isel(y=rows)).median("time", skipna=True).compute()
+        height, width = composite.sizes["y"], composite.sizes["x"]
+        angles = np.stack([
+            np.full((height, width), value, dtype="float32")
+            for value in (cos_vza, cos_sza, cos_raa)
+        ])
+        stacked = xr.DataArray(
+            np.concatenate([angles, composite.values]),
+            coords={"y": composite["y"].values, "x": composite["x"].values},
+            dims=["band", "y", "x"],
+        )
 
-        angles  = np.stack([np.full((h, w), c, dtype='float32') for c in (cosVZA, cosSZA, cosRAA)])
-        stacked = xr.DataArray(np.concatenate([angles, comp.values]),
-                               coords={'y': comp['y'].values, 'x': comp['x'].values},
-                               dims=['band', 'y', 'x'])
+        no_data = np.isnan(composite.values).any(axis=0)
+        for product, vp in vps.items():
+            estimate = NT.one_vege_param_map(nets, vp, stacked, None).values
+            maps[product][rows] = np.where(
+                no_data, np.nan, np.clip(estimate, vp["outmin"], vp["outmax"])
+            ).astype("float32")
+        print(f"Processed rows {rows.start}-{rows.stop} of {ny}")
 
-        no_data = np.isnan(comp.values).any(axis=0)
-        for p, VP in VPs.items():
-            est = NT.one_vege_param_map(nets, VP, stacked, None).values
-            maps[p][sl] = np.where(no_data, np.nan, np.clip(est, VP['outmin'], VP['outmax'])).astype('float32')
-        print(f'Processed rows {sl.start}-{sl.stop} of {ny}')
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    crs = template.rio.crs
+    for product, array in maps.items():
+        output = xr.DataArray(
+            array,
+            coords={"y": refl["y"].values, "x": refl["x"].values},
+            dims=["y", "x"],
+            name=product,
+        ).rio.write_crs(crs)
+        output.rio.write_nodata(np.nan, inplace=True)
+        output_path = output_dir / f"{product}_S2_{tile}_{start_date}_{end_date}.tif"
+        output.rio.to_raster(output_path, compress="deflate")
+        print("Saved", output_path)
 
-    os.makedirs(OUT_DIR, exist_ok=True)
-    for p, arr in maps.items():
-        out = xr.DataArray(arr, coords={'y': refl['y'].values, 'x': refl['x'].values}, dims=['y', 'x'], name=p)
-        out = out.rio.write_crs(f'EPSG:{epsg}')
-        out.rio.write_nodata(np.nan, inplace=True)
-        out_tif = os.path.join(OUT_DIR, f'{p}_S2_{MGRS_TILE}_{START}_{END}.tif')
-        out.rio.to_raster(out_tif, compress='deflate')
-        print('Saved', out_tif)
+
+def main():
+    if not GEOJSON_PATH.is_file():
+        raise FileNotFoundError(f"AOI GeoJSON not found: {GEOJSON_PATH}")
+    
+    bbox = eodms_s2_tools.get_bbox(str(GEOJSON_PATH))
+    datetime_range = f"{START_DATETIME}/{END_DATETIME}"
+    response = eodms_s2_tools.stac_search(STAC_URL, bbox, datetime_range)
+    scenes = eodms_s2_tools.download_safe_make_cog(
+        response,
+        SOURCE_BANDS,
+        leafProjectName,
+        max_cloud=MAX_CLOUD,
+    )
+    print(scenes)
+    scene_datasets = []
+    for scene in scenes:
+        print(f"Building dataset from SAFE scene: {scene['safe_path']}")
+        dataset = eodms_s2_tools.make_ds_from_cogs(
+            scene["cogs"], chunks={"x": 1024, "y": 1024}
+        )
+        scene_datasets.append((scene["date"], dataset))
+    cos_angles = mean_cos_angles_from_eodms_scenes(scenes)
+    run_lai(scene_datasets, MGRS_TILE, START, END, OUTPUT_DIR, cos_angles)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()
