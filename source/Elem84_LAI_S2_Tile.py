@@ -15,7 +15,7 @@ import rioxarray  # noqa: F401  (registers the .rio accessor)
 # now we have this code inside source, so these two lines are replaced with following three lines
 #ROOT = os.path.dirname(os.path.abspath(__file__))
 #sys.path.insert(0, os.path.join(ROOT, 'source')) 
-
+from pathlib import Path
 SOURCE_DIR = Path(__file__).resolve().parent
 ROOT = SOURCE_DIR.parent
 sys.path.insert(0, str(SOURCE_DIR))
@@ -32,7 +32,7 @@ START, END = '2026-09-24', '2026-09-27'       # last week of September
 RESOLUTION = 20                               # metres; the S2_SR networks are trained for 20 m
 MAX_CLOUD  = 60                               # scene-level eo:cloud_cover limit (%)
 PRODUCTS   = ['LAI', 'FAPAR', 'FCOVER', 'ALBEDO']
-OUT_DIR    = '../Results'
+OUT_DIR    = '../Results/PerTileAvg/'
 ROWS_PER_BLOCK = 500                          # limits memory use while applying the networks
 STAC_URL   = 'https://earth-search.aws.element84.com/v1'
 
