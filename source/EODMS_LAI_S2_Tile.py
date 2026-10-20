@@ -29,8 +29,12 @@ PRODUCTS = ["LAI", "FAPAR", "FCOVER", "ALBEDO"]
 BANDS = ["green", "red", "rededge1", "rededge2", "rededge3", "nir08", "swir16", "swir22"]
 SSR = {"NAME": "S2_SR", "LEAF_BANDS": BANDS}
 SCL_VALID = [4, 5, 7]
+REFLECTANCE_SCALE = 0.0001
+REFLECTANCE_OFFSET = -0.1
 ROWS_PER_BLOCK = 500
 SOURCE_BANDS = ["B03", "B04", "B05", "B06", "B07", "B08", "B11", "B12", "SCL"]
+SCENES_CACHE = Path(ROOT).parent / "input_images" / "Input_COG_Images" / leafProjectName / "scenes.txt"
+FORCE_REFRESH_SCENES = False
 
 
 def same_grid(left, right):
@@ -74,7 +78,9 @@ def run_lai(scene_datasets, tile, start_date, end_date, output_dir, cos_angles):
 
     ds = xr.concat(aligned_scenes, dim="time", join="exact")
     raw = ds[BANDS].to_dataarray("band").transpose("time", "band", "y", "x")
-    refl = raw.astype("float32").where(raw > 0)
+    refl = (
+        raw.astype("float32") * REFLECTANCE_SCALE + REFLECTANCE_OFFSET
+    ).where(raw > 0)
     print(f"Stacked reflectance shape: {refl.shape}")
 
     clear = ds["scl"].isin(SCL_VALID)
@@ -133,12 +139,15 @@ def main():
     
     bbox = eodms_s2_tools.get_bbox(str(GEOJSON_PATH))
     datetime_range = f"{START_DATETIME}/{END_DATETIME}"
-    response = eodms_s2_tools.stac_search(STAC_URL, bbox, datetime_range)
-    scenes = eodms_s2_tools.download_safe_make_cog(
-        response,
+    scenes = eodms_s2_tools.load_or_download_scenes(
+        SCENES_CACHE,
+        STAC_URL,
+        bbox,
+        datetime_range,
         SOURCE_BANDS,
         leafProjectName,
         max_cloud=MAX_CLOUD,
+        force_refresh=FORCE_REFRESH_SCENES,
     )
     print(scenes)
     scene_datasets = []

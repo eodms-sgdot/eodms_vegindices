@@ -8,7 +8,8 @@ import requests
 import math
 import io
 import zipfile
-from datetime import datetime
+import json
+from datetime import date, datetime
 
 import rasterio
 from rasterio.shutil import copy as rio_copy
@@ -88,7 +89,65 @@ def open_ogc_url(ogc_api_url):
         print(f"OGC API Url is not working. Failed to retrieve collections. Status code: {response.status_code}")
         return None
 
-def download_safe_make_cog(response, bands, firename, max_cloud=60):
+def load_or_download_scenes(cache_path, stac_url, bbox, datetime_range, bands,
+                            projectName, max_cloud=60, force_refresh=False):
+    cache_path = Path(cache_path)
+    settings = {
+        "version": 1,
+        "stac_url": stac_url,
+        "bbox": list(bbox),
+        "datetime_range": datetime_range,
+        "bands": list(bands),
+        "project": projectName,
+        "max_cloud": max_cloud,
+    }
+    if cache_path.is_file() and not force_refresh:
+        try:
+            cached = json.loads(cache_path.read_text(encoding="utf-8"))
+            if cached["settings"] == settings:
+                scenes = cached["scenes"]
+                for scene in scenes:
+                    scene["date"] = date.fromisoformat(scene["date"])
+                    for name in ("sza", "saa", "vza", "vaa"):
+                        scene[name] = float(scene[name])
+                if scenes and all(
+                    Path(scene["cogs"].get(band, "")).is_file()
+                    for scene in scenes for band in bands
+                ):
+                    print(f"Loaded {len(scenes)} scenes from {cache_path}")
+                    return scenes
+                print("Cached COG files are missing; downloading scenes again.")
+            else:
+                print("Scene cache settings changed; downloading scenes again.")
+        except (ValueError, KeyError, TypeError) as error:
+            raise ValueError(
+                f"Invalid scene cache {cache_path}. Set FORCE_REFRESH_SCENES = True "
+                "to rebuild it."
+            ) from error
+
+    response = stac_search(stac_url, bbox, datetime_range)
+    scenes = download_safe_make_cog(response, bands, projectName, max_cloud=max_cloud)
+    saved_scenes = []
+    for scene in scenes:
+        saved = dict(scene)
+        saved["date"] = scene["date"].isoformat()
+        saved["safe_path"] = str(Path(scene["safe_path"]).resolve())
+        saved["cogs"] = {
+            band: str(Path(path).resolve()) for band, path in scene["cogs"].items()
+        }
+        for name in ("sza", "saa", "vza", "vaa"):
+            saved[name] = float(scene[name])
+        saved_scenes.append(saved)
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    cache_path.write_text(
+        json.dumps({"settings": settings, "scenes": saved_scenes}, indent=2),
+        encoding="utf-8",
+    )
+    print(f"Saved {len(scenes)} scenes to {cache_path}")
+    return scenes
+
+
+def download_safe_make_cog(response, bands, projectName, max_cloud=60):
     features = response.json().get("features", [])
     print(f"Found {len(features)} Sentinel-2 features.")
     scenes = []
@@ -104,13 +163,13 @@ def download_safe_make_cog(response, bands, firename, max_cloud=60):
             print(f"Skipping feature without an acquisition date: {product_link}")
             continue
 
-        safe_path, cloud_percent, crs, sza, saa, vza, vaa = process_product_link(product_link, firename)
+        safe_path, cloud_percent, crs, sza, saa, vza, vaa = process_product_link(product_link, projectName)
         print(f"{acquisition_start}: {cloud_percent}% cloud, {crs}, {safe_path}")
         if cloud_percent > max_cloud:
             print(f"Skipping scene above the {max_cloud}% cloud threshold.")
             continue
 
-        cog_paths = get_bands_as_cogs(bands, safe_path, firename)
+        cog_paths = get_bands_as_cogs(bands, safe_path, projectName)
         scenes.append({
             "safe_path": safe_path,
             "date": datetime.fromisoformat(acquisition_start.replace("Z", "+00:00")).date(),
@@ -210,9 +269,9 @@ def find_metadata_values(start_directory):
 # ---------------------------------------------
 # Function to download the s3 data locally to process and get cloud and crs from XML before July 20 2026 - after that STAC has it as attribute
 # ---------------------------------------------
-def process_product_link(product_link, firename):
+def process_product_link(product_link, projectName):
     zip_name = Path(os.path.basename(product_link.split("?", 1)[0])).stem
-    extract_to = Path("sentinel_2_data") / firename / zip_name
+    extract_to = Path("input_images/sentinel_2_safe") / projectName / zip_name
     extract_to.mkdir(parents=True, exist_ok=True)
     response = requests.get(product_link, timeout=300)
     response.raise_for_status()
@@ -259,7 +318,7 @@ def find_file_by_band_name(search_dir, band_to_search):
 # ---------------------------------------------
 # Function to find a band and make it into a COG file
 # ---------------------------------------------
-def find_band_jp2file_make_cog(directory_to_search, band_to_search, safeFileName, firename):
+def find_band_jp2file_make_cog(directory_to_search, band_to_search, safeFileName, projectName):
     band_file_dir, found_file = find_file_by_band_name(directory_to_search, band_to_search)
     if not found_file:
         raise FileNotFoundError(f"Could not find {band_to_search} JP2 under {directory_to_search}")
@@ -273,7 +332,7 @@ def find_band_jp2file_make_cog(directory_to_search, band_to_search, safeFileName
     #print(f"JP2 CRS is {jp2_crs}")
 
     # Output COG file path
-    output_dir = os.path.join(".", "Result_Images", "Input_COG_Images", firename, safeFileName)
+    output_dir = os.path.join(".", "input_images", "Input_COG_Images", projectName, safeFileName)
     
     # Create folders if they don't exist
     os.makedirs(output_dir, exist_ok=True)
@@ -301,7 +360,7 @@ def find_band_jp2file_make_cog(directory_to_search, band_to_search, safeFileName
 # ---------------------------------------------
 # Function to convert each band into a COG
 # ---------------------------------------------
-def get_bands_as_cogs(bands, inputDataDir, firename):
+def get_bands_as_cogs(bands, inputDataDir, projectName):
     img_data_path = find_img_data_dir(inputDataDir)
     safeFileName_withSAFE_Ext = os.path.basename(inputDataDir)
     safeFileName = os.path.splitext(safeFileName_withSAFE_Ext)[0]
@@ -315,7 +374,7 @@ def get_bands_as_cogs(bands, inputDataDir, firename):
         band_dir = os.path.join(img_data_path, resolution)
         if not os.path.isdir(band_dir):
             raise FileNotFoundError(f"Could not find {resolution} band directory: {band_dir}")
-        results[band] = find_band_jp2file_make_cog(band_dir, band, safeFileName, firename)
+        results[band] = find_band_jp2file_make_cog(band_dir, band, safeFileName, projectName)
         
     return results
 
