@@ -32,8 +32,8 @@ START, END = '2026-09-24', '2026-09-27'       # last week of September
 RESOLUTION = 20                               # metres; the S2_SR networks are trained for 20 m
 MAX_CLOUD  = 60                               # scene-level eo:cloud_cover limit (%)
 PRODUCTS   = ['LAI', 'FAPAR', 'FCOVER', 'ALBEDO']
-OUT_DIR    = ROOT / 'Results' / 'Elem84' / 'PerTileAvg/'
-ROWS_PER_BLOCK = 500                          # limits memory use while applying the networks
+OUT_DIR    = ROOT / 'Results' / 'Elem84_S2' / 'PerTileAvg/'
+ROWS_PER_BLOCK = 1024                          # limits memory use while applying the networks
 STAC_URL   = 'https://earth-search.aws.element84.com/v1'
 
 #from eoImage.py

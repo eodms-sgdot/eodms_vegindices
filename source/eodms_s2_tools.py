@@ -163,13 +163,13 @@ def download_safe_make_cog(response, bands, projectName, max_cloud=60):
             print(f"Skipping feature without an acquisition date: {product_link}")
             continue
 
-        safe_path, cloud_percent, crs, sza, saa, vza, vaa = process_product_link(product_link, projectName)
+        safe_path, cloud_percent, crs, sza, saa, vza, vaa, scale, offset = process_product_link(product_link, projectName)
         print(f"{acquisition_start}: {cloud_percent}% cloud, {crs}, {safe_path}")
         if cloud_percent > max_cloud:
             print(f"Skipping scene above the {max_cloud}% cloud threshold.")
             continue
 
-        cog_paths = get_bands_as_cogs(bands, safe_path, projectName)
+        cog_paths = get_bands_as_cogs(bands, safe_path, scale, offset, projectName)
         scenes.append({
             "safe_path": safe_path,
             "date": datetime.fromisoformat(acquisition_start.replace("Z", "+00:00")).date(),
@@ -179,6 +179,7 @@ def download_safe_make_cog(response, bands, projectName, max_cloud=60):
             "saa": saa,
             "vza": vza,
             "vaa": vaa,
+  
         })
 
     if not scenes:
@@ -205,7 +206,29 @@ def find_metadata_values(start_directory):
     tree = ET.parse(xml_file)
     root = tree.getroot()
     cloud = float(root.find(".//Cloud_Coverage_Assessment").text)
-    
+    scale = None
+    scale = float(root.find(".//BOA_QUANTIFICATION_VALUE").text)
+    """
+    # Get quantification value
+    for elem in root.iter():
+        if elem.tag.endswith("BOA_QUANTIFICATION_VALUE"):
+            scale = float(elem.text.strip())
+            break
+    """
+    if scale is None:
+        raise ValueError("BOA_QUANTIFICATION_VALUE not found")
+    else:
+        print("scale =", scale)
+
+    # Get Green band (B03) offset
+    offset = None
+    offset = float(root.find(".//BOA_ADD_OFFSET").text)
+
+    # fallback if namespace differs
+    if offset is None:
+        raise ValueError("Green band offset not found")
+    else:
+        print("offset =", offset)
     # MTD_TL.xml
      #--- 2. Find product XML (CRS info) ---
     tile_xml = glob.glob(os.path.join(start_directory, "**", "MTD_TL.xml"), recursive=True)
@@ -257,14 +280,13 @@ def find_metadata_values(start_directory):
 
         vza = sum(vza_list) / len(vza_list)
         vaa = sum(vaa_list) / len(vaa_list)
-
         
     #print (f"-------- CRS of this image is: {crs}")
     if cloud < 30:
         print("-------- ✅ Keep this scene")
     else:
         print("-------- ❌ Too cloudy")
-    return crs,cloud, sza, saa, vza, vaa
+    return crs,cloud, sza, saa, vza, vaa, scale, offset
     
 # ---------------------------------------------
 # Function to download the s3 data locally to process and get cloud and crs from XML before July 20 2026 - after that STAC has it as attribute
@@ -283,8 +305,8 @@ def process_product_link(product_link, projectName):
         raise FileNotFoundError(f"The downloaded archive contains no .SAFE directory: {product_link}")
     safe_path = str(safe_dirs[0])
     print(f"-------- Files extracted to '{safe_path}' ")
-    crs, cloud_level, sza, saa, vza, vaa = find_metadata_values(safe_path)
-    return safe_path, cloud_level, crs, sza, saa, vza, vaa
+    crs, cloud_level, sza, saa, vza, vaa, scale, offset = find_metadata_values(safe_path)
+    return safe_path, cloud_level, crs, sza, saa, vza, vaa, scale, offset
         
 # ---------------------------------------------
 # Function to remove files that are read only
@@ -318,13 +340,14 @@ def find_file_by_band_name(search_dir, band_to_search):
 # ---------------------------------------------
 # Function to find a band and make it into a COG file
 # ---------------------------------------------
-def find_band_jp2file_make_cog(directory_to_search, band_to_search, safeFileName, projectName):
+def find_band_jp2file_make_cog(directory_to_search, band_to_search, safeFileName, scale, offset, projectName):
     band_file_dir, found_file = find_file_by_band_name(directory_to_search, band_to_search)
     if not found_file:
         raise FileNotFoundError(f"Could not find {band_to_search} JP2 under {directory_to_search}")
     band_filename = os.path.splitext(os.path.basename(found_file))[0]
     input_jp2 = os.path.join(band_file_dir, found_file)
-    
+
+    # without using scale and offset - first method
     with rasterio.open(input_jp2) as src:
         jp2_crs = src.crs
         cog_profile = src.profile.copy()
@@ -332,7 +355,7 @@ def find_band_jp2file_make_cog(directory_to_search, band_to_search, safeFileName
     #print(f"JP2 CRS is {jp2_crs}")
 
     # Output COG file path
-    output_dir = os.path.join(".", "input_images", "Input_COG_Images", projectName, safeFileName)
+    output_dir = os.path.join("../", "input_images", "Input_COG_Images", projectName, safeFileName)
     
     # Create folders if they don't exist
     os.makedirs(output_dir, exist_ok=True)
@@ -353,14 +376,57 @@ def find_band_jp2file_make_cog(directory_to_search, band_to_search, safeFileName
 
     # Convert JP2 to COG
     rio_copy(input_jp2, output_cog,  **cog_profile)
+    
+    """
+    # with offset included while creating COG
+    with rasterio.open(input_jp2) as src:
+        nodata = src.nodata
+        data = src.read(1).astype(np.int32)
+        if nodata is not None:
+            mask = data == nodata
+        # Apply Sentinel-2 BOA offset
+        data = data + offset
+        # Prevent negatives becoming nodata
+        data[data < 0] = 1
+        if nodata is not None:
+            data[mask] = nodata
+        cog_profile = src.profile.copy()
 
+    # Output COG file path
+    output_dir = os.path.join(".", "input_images", "Input_COG_Images", projectName, safeFileName)
+    
+    # Create folders if they don't exist
+    os.makedirs(output_dir, exist_ok=True)
+
+    output_cog = os.path.join(
+        output_dir,
+        band_filename + "_cog.tif"
+    )
+    
+    cog_profile.update(
+        driver="COG",
+        dtype="uint16",
+        compress="deflate",
+        blocksize=512,
+        overview_resampling=Resampling.nearest
+    )
+
+    # Convert JP2 to COG - cannot add the modified data directly, so we write it manually
+    # rio_copy(input_jp2, output_cog,  **cog_profile)
+    with rasterio.open(output_cog, "w", **cog_profile) as dst:
+
+        dst.write(data.astype(np.uint16), 1)
+
+        dst.scales = [1/scale]
+        dst.offsets = [0.0]
+    """
     print(f"Converted JP2 to Cloud Optimized GeoTIFF: {output_cog}")
     return output_cog
 
 # ---------------------------------------------
 # Function to convert each band into a COG
 # ---------------------------------------------
-def get_bands_as_cogs(bands, inputDataDir, projectName):
+def get_bands_as_cogs(bands, inputDataDir, scale, offset,projectName):
     img_data_path = find_img_data_dir(inputDataDir)
     safeFileName_withSAFE_Ext = os.path.basename(inputDataDir)
     safeFileName = os.path.splitext(safeFileName_withSAFE_Ext)[0]
@@ -374,7 +440,7 @@ def get_bands_as_cogs(bands, inputDataDir, projectName):
         band_dir = os.path.join(img_data_path, resolution)
         if not os.path.isdir(band_dir):
             raise FileNotFoundError(f"Could not find {resolution} band directory: {band_dir}")
-        results[band] = find_band_jp2file_make_cog(band_dir, band, safeFileName, projectName)
+        results[band] = find_band_jp2file_make_cog(band_dir, band, safeFileName, scale, offset, projectName)
         
     return results
 
