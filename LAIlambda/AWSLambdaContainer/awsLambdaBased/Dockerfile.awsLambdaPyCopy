@@ -1,6 +1,5 @@
-FROM localhost/b12firepolysbase:latest
-#COPY save_activeFire_as_polygonsTools.py ${LAMBDA_TASK_ROOT}/
-#COPY lambda_function.py ${LAMBDA_TASK_ROOT}/
+FROM localhost/vegcontainerbase:latest
 WORKDIR /var/task/
 COPY *.py .
+COPY sl2p_nets/ ./sl2p_nets/
 CMD ["lambda_function.lambda_handler"]
