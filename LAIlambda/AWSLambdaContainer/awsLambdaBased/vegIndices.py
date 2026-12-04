@@ -55,7 +55,7 @@ REFLECTANCE_OFFSET = -0.1
 CHUNKS = {"x": 1024, "y": 1024}
 ROWS_PER_BLOCK = 1024
 NETWORK_DIR =  "sl2p_nets"
-OUTPUT_DIR = Path("tmp/Results/EODMS_S2_S3/PerScene")
+OUTPUT_DIR = Path("/tmp/Results/EODMS_S2_S3/PerScene")
 
 def load_metadata(s3_client, S3_BUCKET, S3_PREFIX, METADATA_FILENAME):
     #response = s3_client.get_object(Bucket=S3_BUCKET, Key=get_metadata_key(S3_PREFIX, METADATA_FILENAME))
@@ -177,7 +177,7 @@ def timed(func):
 
 
 @timed
-def process_scene(metadata, cog_paths, nets, vps, s3_prefix, safeFileName):
+def process_scene(metadata, cog_paths, nets, vps, s3_prefix):
     cloud_percent = float(metadata["cloud_percent"])
     if cloud_percent > MAX_CLOUD:
         print(f"Skipping scene: cloud cover {cloud_percent}% exceeds {MAX_CLOUD}%.")
@@ -254,6 +254,6 @@ def process_scene(metadata, cog_paths, nets, vps, s3_prefix, safeFileName):
             grid_str, date_str = prefix_parts[-2], prefix_parts[-1] 
 
             s3.upload_file(str(output_path),"sentinel-2-ard",
-                f"s2-ard-input/Input_COG_Images/{grid_str}/{date_str}/LAI_results/{filename}"
+                f"s2-ard-input/ProcessedProducts/LeafAreaIndex/{grid_str}/{date_str}/{filename}"
             )
 

@@ -1,9 +1,6 @@
-from pathlib import Path
-#from awsLambdaBased import save_activeFire_as_polygonsTools as firePolygonsTools
-#import manualRun_forPolysTools as firePolygonsTools
+from pathlib import Path, PurePosixPath
 import boto3
 from urllib.parse import urlparse
-from pathlib import PurePosixPath
 import SL2P_NetsTools as NT
 import SL2P_V1
 import vegIndices as veg
@@ -13,7 +10,7 @@ count = 0
 s3 = boto3.client("s3")
 
 bucket = "sentinel-2-ard"
-prefix = "s2-ard-input/Input_COG_Images/07VDJ/"
+prefix = "s2-ard-input/Input_COG_Images/07VDH/"
 
 NETWORK_DIR = "./sl2p_nets"
 PRODUCTS = ["LAI", "FAPAR", "FCOVER", "ALBEDO"]
@@ -28,32 +25,35 @@ for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
         key = obj["Key"]
 
         folder = str(PurePosixPath(key).parent)
-
         if folder not in folder_files:
             folder_files[folder] = {
                 "b12": None,
-                "scl": None
+                "scl": None,
+                "metajson": None
             }
 
         if key.endswith("B12_20m_cog.tif"):
             folder_files[folder]["b12"] = key
-
+            #print("Found B12")
         elif key.endswith("SCL_20m_cog.tif"):
             folder_files[folder]["scl"] = key
+            #print(f"Found SCL in {folder}")
         elif key.endswith(".json"):
-            folder_files[folder]["meta"] = key
+            folder_files[folder]["metajson"] = key
+            print(f"Found meta in {folder}")
 
 count = 0
 for folder, files in folder_files.items():
     count = count + 1
+    print(f"Folder: {folder}")
     b12_key = files["b12"]
     scl_key = files["scl"]
-    metadata_key = files["meta"]
-    print(f"Folder: {folder}")
+    metajson_key = files["metajson"]
     if not b12_key or not scl_key:
         print(f"Skipping {folder} - missing B12 or SCL")
         continue
-
+    elif not metajson_key:
+        print(f"Skipping {folder} - missing metadata")
     b12_cog_file = PurePosixPath(
         urlparse(f"s3://{bucket}/{b12_key}").path
     )
@@ -63,7 +63,7 @@ for folder, files in folder_files.items():
     )
     
     meta_json_file = PurePosixPath(
-        urlparse(f"s3://{bucket}/{metadata_key}").path
+        urlparse(f"s3://{bucket}/{metajson_key}").path
     )
     safeFileName = b12_cog_file.parent.name
 
@@ -72,7 +72,7 @@ for folder, files in folder_files.items():
     print(f"SCL: {scl_cog_file}")
     print(f"Metadata: {meta_json_file}")
     #remember folder extends the prefix with the date
-    metadata = veg.load_metadata(s3, bucket, folder, metadata_key)
+    metadata = veg.load_metadata(s3, bucket, folder, metajson_key)
     cog_paths = veg.discover_cogs(s3, metadata, bucket, folder)
     #for Nov testing purposes
     if cog_paths is None:
@@ -81,5 +81,12 @@ for folder, files in folder_files.items():
     ds_options = SL2P_V1.make_DS_options(str(NETWORK_DIR), SSR)
     nets, _ = NT.makeModels(ds_options)
     vps = {product: SL2P_V1.make_VP_options(product) for product in PRODUCTS}
-    veg.process_scene(metadata, cog_paths, nets, vps, folder, safeFileName)
+    veg.process_scene(metadata, cog_paths, nets, vps, folder)
+	#clean up of tmp folder
+    output_tag = veg.scene_output_tag(metadata, folder)
+    for product in PRODUCTS:
+        output_path = veg.OUTPUT_DIR / f"{product}_S2_{output_tag}.tif"
+        if output_path.exists():
+            output_path.unlink()
+            print(f"Deleted temporary file: {output_path}")
     print("----------------------------------------------------------------------------")
