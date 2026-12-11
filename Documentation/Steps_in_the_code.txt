@@ -1,0 +1,18 @@
+Common steps:
+Get COGS - for 8 leaf bands
+Get 3 angles - SZA, VZA and RAA(derived from SZA and VZA)
+
+Make DS from COGS - 8 Leaf bands
+--- aligns all datasets to the earliest tile B05
+--- considers scale and bias - from metadata, mostly DN*0.0001 - 0.1
+--- Mask zero or below zero DN value
+--- Mask for only vegetation (4,5,7 - from SCL)
+
+Make 500 * 500 or 1024 * 1024 stacks of these 8 bands.
+--- if calculating across time with multiple dates, get the median value for each pixel, each band.
+
+Send the stack with the 3 angles as 8 layers to the neural network model (11 layers, 5 hidden layers)
+--- take the maximum from all network estimates.
+Output from each stack of 500*500 or 1024 * 1024 is put together one step at a time.
+
+Save output.

@@ -20,10 +20,8 @@ SOURCE_DIR = Path(__file__).resolve().parent
 ROOT = SOURCE_DIR.parent
 sys.path.insert(0, str(SOURCE_DIR))
 
-import SL2P_V1 as SL2P_V1
+import SL2P_V1
 import SL2P_NetsTools as NT
-import eodms_s2_tools as eodms_s2_tools
-import pandas as pd
 # ----------------------------------------------------------------------------------------------------------
 # User settings
 # ----------------------------------------------------------------------------------------------------------

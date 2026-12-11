@@ -21,9 +21,7 @@ import numpy as np
 #For finding cloud level
 import xml.etree.ElementTree as ET
 import glob
-import shutil # to delete if cloud level is more than 30%
 import stat #for read only deletions
-import csv # for cloud level records
 # --------------------------------------------------------------
 # Function to get bbox for a given lat long and a radius length
 # --------------------------------------------------------------

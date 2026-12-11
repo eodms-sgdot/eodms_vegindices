@@ -179,7 +179,6 @@ def make_DS_options(NetPath, SsrData):
 
   DS_OPTIONS['name']           = DSName
   DS_OPTIONS['description']    = get_DS_description(DSName)
-
   filenames = get_SL2P_filenames(DSName, NetPath)
   DS_OPTIONS['SL2P_estimates'] = create_FeatureCollection(filenames['estimate'])
   DS_OPTIONS['SL2P_errors']    = create_FeatureCollection(filenames['error'])

@@ -1,11 +1,8 @@
 import numpy as np
-import pandas as pd
 import xarray as xr
-from datetime import datetime
 
 #import eoImage as eoIM
 #import eoImgMask as eoIMM
-import SL2P_V1
 
 
 
