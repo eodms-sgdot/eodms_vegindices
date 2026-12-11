@@ -153,17 +153,24 @@ def get_scene_crs(metadata):
     return CRS.from_user_input(value)
 
 
+def scene_path_parts(s3_prefix):
+    prefix_parts = PurePosixPath(s3_prefix.rstrip("/")).parts
+    if len(prefix_parts) < 3:
+        raise ValueError(
+            f"Expected scene prefix to end in <grid>/<date>/<satellite>: {s3_prefix}"
+        )
+    return prefix_parts[-3], prefix_parts[-2], prefix_parts[-1]
+
+
 def scene_output_tag(metadata, s3_prefix):
     #date_value = metadata.get("date") or metadata.get("datetime") or "undated"
     #date_tag = re.sub(r"[^0-9]", "", str(date_value))[:8] or "undated"
     
-    # s3_prefix looks like s2-ard-input/Input_COG_Images/<grid>/<date>
-    prefix_parts = PurePosixPath(s3_prefix.rstrip("/")).parts
-    grid_str, date_str = prefix_parts[-2], prefix_parts[-1]
+    grid_str, date_str, satellite_str = scene_path_parts(s3_prefix)
 
     scene_id = metadata.get("scene_id") or PurePosixPath(s3_prefix.rstrip("/")).name
     scene_tag = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(scene_id))
-    return f"{grid_str}_{date_str}"
+    return f"{grid_str}_{date_str}_{satellite_str}"
 
 def timed(func):
     @functools.wraps(func)
@@ -248,12 +255,11 @@ def process_scene(metadata, cog_paths, nets, vps, s3_prefix):
             output_path = OUTPUT_DIR / f"{filename}"
             output.rio.to_raster(output_path, compress="deflate")
             print(f"Saved {output_path}")
-            
-			# s3_prefix looks like s2-ard-input/Input_COG_Images/<grid>/<date>
-            prefix_parts = PurePosixPath(s3_prefix.rstrip("/")).parts
-            grid_str, date_str = prefix_parts[-2], prefix_parts[-1] 
-            #check grid_str
-            s3.upload_file(str(output_path),"sentinel-2-ard",
-                f"s2-ard-input/ProcessedProducts/LeafAreaIndex/{grid_str}/{date_str}/{filename}"
+
+            grid_str, date_str, satellite_str = scene_path_parts(s3_prefix)
+            s3.upload_file(
+                str(output_path),
+                "sentinel-2-ard",
+                f"s2-ard-input/ProcessedProducts/LeafAreaIndex/{grid_str}/{date_str}/{satellite_str}/{filename}",
             )
 

@@ -3,6 +3,9 @@
 This folder contains a Lambda handler and the scene-processing code used to
 produce Sentinel-2 vegetation-index rasters from COGs stored in S3.
 
+For the complete three-stage `LAILambda` pipeline, see
+[`../TECHNICAL_DOCUMENTATION.md`](../TECHNICAL_DOCUMENTATION.md).
+
 ## Contents
 
 The implementation is in [`awsLambdaBased`](./awsLambdaBased/):
@@ -25,8 +28,8 @@ Configure an S3 `ObjectCreated` notification for one designated object per
 completed scene. The event's object key is used to determine the folder; the
 object itself does not have to be a particular band. If every object creation
 in a scene is configured to invoke the function, the whole scene will be
-processed repeatedly. Exclude the `LAI_results/` output prefix from the
-notification.
+processed repeatedly. Exclude the `ProcessedProducts/LeafAreaIndex/` output
+prefix from the notification.
 
 The handler expects the scene folder to be complete when it is invoked. Each
 scene folder is expected to contain:
@@ -62,18 +65,21 @@ The function runs SL2P for four products: LAI, FAPAR, FCOVER, and ALBEDO.
 Scenes with cloud cover above 60% are skipped. The SCL mask retains classes
 4, 5, and 7. Bands are aligned to the B05 grid before processing.
 
-For a scene at
-`s2-ard-input/Input_COG_Images/<grid>/<date>/`, the output GeoTIFFs are uploaded
-to:
+The COG maker currently places a scene under
+`s2-ard-input/Input_COG_Images/<grid>/<date>/<satellite>/`. The product handler
+uses the last three components of that scene path to preserve the grid, date,
+and satellite. Its current destination is:
 
 ```text
-s3://sentinel-2-ard/s2-ard-input/Input_COG_Images/<grid>/<date>/LAI_results/
+s3://sentinel-2-ard/s2-ard-input/ProcessedProducts/LeafAreaIndex/<grid>/<date>/<satellite>/
 ```
 
 Each file is named
-`<PRODUCT>_S2_<grid>_<date>.tif`, where `<PRODUCT>` is one of `LAI`, `FAPAR`,
-`FCOVER`, or `ALBEDO`. The output bucket is currently hard-coded as
-`sentinel-2-ard` in `vegIndices.py`.
+`<PRODUCT>_S2_<grid>_<date>_<satellite>.tif`, where `<PRODUCT>` is one of
+`LAI`, `FAPAR`, `FCOVER`, or `ALBEDO`. If the desired output subfolder is
+`<grid>/<date>/<satellite>/LAI_results/`, update the existing
+`ProcessedProducts/LeafAreaIndex` destination prefix accordingly. The output
+bucket is currently hard-coded as `sentinel-2-ard` in `vegIndices.py`.
 
 The handler skips a scene if B12 or SCL is absent, or if the B08 COG cannot be
 found. It raises an error if the scene listing spans multiple S3 listing pages,
