@@ -252,7 +252,7 @@ def process_scene(metadata, cog_paths, nets, vps, s3_prefix):
 			# s3_prefix looks like s2-ard-input/Input_COG_Images/<grid>/<date>
             prefix_parts = PurePosixPath(s3_prefix.rstrip("/")).parts
             grid_str, date_str = prefix_parts[-2], prefix_parts[-1] 
-
+            #check grid_str
             s3.upload_file(str(output_path),"sentinel-2-ard",
                 f"s2-ard-input/ProcessedProducts/LeafAreaIndex/{grid_str}/{date_str}/{filename}"
             )
