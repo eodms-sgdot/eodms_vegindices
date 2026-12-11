@@ -16,8 +16,8 @@ The implementation is in [`awsLambdaBased`](./awsLambdaBased/):
   prefix without a Lambda event.
 - `Dockerfile.awsLambda` — recipe based on the AWS Lambda Python 3.12 base
   image.
-- `Dockerfile.awsLambdaPyCopy` — recipe based on a prebuilt local image named
-  `localhost/b12firepolysbase:latest`.
+- `Dockerfile.awsLambdaPyCopy` — recipe based on the prebuilt local image
+  `localhost/vegcontainerbase:latest`.
 
 ## Scene input in S3
 
@@ -88,13 +88,14 @@ These Dockerfiles currently rely on files and assets outside this folder:
   context, but its copies of the handler and related Python modules are
   commented out. It also does not add the SL2P modules or model data.
 - `Dockerfile.awsLambdaPyCopy` expects the local
-  `localhost/b12firepolysbase:latest` image to provide its runtime
-  dependencies and any assets not copied from this directory. It copies the
-  Python files here, but not the SL2P modules or the `sl2p_nets` model data.
+  `localhost/vegcontainerbase:latest` image to provide its runtime
+  dependencies and any SL2P modules not copied from this directory. It copies
+  the Python files and the `sl2p_nets/` model data into `/var/task/`.
 
 The handler imports `SL2P_NetsTools` and `SL2P_V1`, and processing expects the
-SL2P network files in `sl2p_nets`. Ensure these modules, model files, and
-Python/geospatial dependencies are present in the final image. The Lambda
+SL2P network files in `sl2p_nets`. Ensure the SL2P modules and required
+Python/geospatial dependencies are present in the final image (for the
+`awsLambdaPyCopy` recipe, they must be provided by the base image). The Lambda
 execution role also needs permission to list and read the input objects and
 write the output objects in S3.
 
