@@ -244,8 +244,11 @@ COG maker creates scene folders in the form:
 With that layout, the output key and filename are:
 
 ```text
-s3://sentinel-2-ard/s2-ard-input/ProcessedProducts/LeafAreaIndex/<grid>/<date>/<satellite>/<PRODUCT>_S2_<grid>_<date>_<satellite>.tif
+s3://sentinel-2-ard/s2-ard-input/ProcessedProducts/LeafAreaIndex/<grid>/<date>/<satellite>/<PRODUCT>_<SAFE-name>.tif
 ```
+
+The output filename is derived from `metadata_<SAFE-name>.json` by replacing
+`metadata` with the product type and `.json` with `.tif`.
 
 The path parser validates that the scene prefix has at least three components
 and uses its last three components, so the grid, date, and satellite are

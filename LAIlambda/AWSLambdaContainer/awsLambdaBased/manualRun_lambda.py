@@ -81,11 +81,10 @@ for folder, files in folder_files.items():
     ds_options = SL2P_V1.make_DS_options(str(NETWORK_DIR), SSR)
     nets, _ = NT.makeModels(ds_options)
     vps = {product: SL2P_V1.make_VP_options(product) for product in PRODUCTS}
-    veg.process_scene(metadata, cog_paths, nets, vps, folder)
+    veg.process_scene(metadata, cog_paths, nets, vps, folder, metajson_key)
 	#clean up of tmp folder
-    output_tag = veg.scene_output_tag(metadata, folder)
     for product in PRODUCTS:
-        output_path = veg.OUTPUT_DIR / f"{product}_S2_{output_tag}.tif"
+        output_path = veg.OUTPUT_DIR / veg.product_filename(metajson_key, product)
         if output_path.exists():
             output_path.unlink()
             print(f"Deleted temporary file: {output_path}")

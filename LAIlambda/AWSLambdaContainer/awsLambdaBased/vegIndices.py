@@ -172,6 +172,20 @@ def scene_output_tag(metadata, s3_prefix):
     scene_tag = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(scene_id))
     return f"{grid_str}_{date_str}_{satellite_str}"
 
+
+def product_filename(metadata_key, product):
+    metadata_name = PurePosixPath(metadata_key).name
+    metadata_path = PurePosixPath(metadata_name)
+    if metadata_path.suffix.lower() != ".json":
+        raise ValueError(f"Expected a metadata JSON filename: {metadata_name}")
+    output_stem, replacements = re.subn(
+        r"^metadata(?=_|$)", product, metadata_path.stem, count=1, flags=re.IGNORECASE
+    )
+    if replacements != 1:
+        raise ValueError(f"Expected a metadata filename starting with 'metadata': {metadata_name}")
+    return f"{output_stem}.tif"
+
+
 def timed(func):
     @functools.wraps(func)
     def wrapper(*args, **kwargs):
@@ -184,12 +198,13 @@ def timed(func):
 
 
 @timed
-def process_scene(metadata, cog_paths, nets, vps, s3_prefix):
+def process_scene(metadata, cog_paths, nets, vps, s3_prefix, metadata_key):
     cloud_percent = float(metadata["cloud_percent"])
     if cloud_percent > MAX_CLOUD:
         print(f"Skipping scene: cloud cover {cloud_percent}% exceeds {MAX_CLOUD}%.")
         return
 
+    filenames = {product: product_filename(metadata_key, product) for product in PRODUCTS}
     metadata_crs = get_scene_crs(metadata)
     #angles = tuple(float(metadata[name]) for name in ("vza", "sza", "saa", "vaa"))
     angles = tuple(float(metadata[name]) for name in ("view_zenith", "sun_zenith", "sun_azimuth", "view_azimuth"))
@@ -242,7 +257,6 @@ def process_scene(metadata, cog_paths, nets, vps, s3_prefix):
             print(f"Processed rows {rows.start}-{rows.stop} of {ny}")
 
         OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-        output_tag = scene_output_tag(metadata,s3_prefix)
         for product, values in maps.items():
             output = xr.DataArray(
                 values,
@@ -251,7 +265,7 @@ def process_scene(metadata, cog_paths, nets, vps, s3_prefix):
                 name=product,
             ).rio.write_crs(metadata_crs)
             output.rio.write_nodata(np.nan, inplace=True)
-            filename = f"{product}_S2_{output_tag}.tif"
+            filename = filenames[product]
             output_path = OUTPUT_DIR / f"{filename}"
             output.rio.to_raster(output_path, compress="deflate")
             print(f"Saved {output_path}")

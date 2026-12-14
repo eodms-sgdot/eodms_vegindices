@@ -41,5 +41,5 @@ def lambda_handler(event, context):
     ds_options = SL2P_V1.make_DS_options(str(NETWORK_DIR), SSR)
     nets, _ = NT.makeModels(ds_options)
     vps = {product: SL2P_V1.make_VP_options(product) for product in PRODUCTS}
-    veg.process_scene(metadata, cog_paths, nets, vps, folder)
+    veg.process_scene(metadata, cog_paths, nets, vps, folder, metadata_keys[0])
 

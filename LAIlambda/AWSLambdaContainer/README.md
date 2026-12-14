@@ -34,7 +34,8 @@ prefix from the notification.
 The handler expects the scene folder to be complete when it is invoked. Each
 scene folder is expected to contain:
 
-- Exactly one `.json` metadata file.
+- Exactly one metadata JSON file, named `metadata_<SAFE-name>.json` (or
+  `metadata.json`).
 - COGs for Sentinel-2 bands `B03`, `B04`, `B05`, `B06`, `B07`, `B08`, `B11`,
   `B12`, and `SCL`. Their filenames must identify the corresponding band.
 - `B12_20m_cog.tif` and `SCL_20m_cog.tif` files, which the handler uses as
@@ -74,9 +75,10 @@ and satellite. Its current destination is:
 s3://sentinel-2-ard/s2-ard-input/ProcessedProducts/LeafAreaIndex/<grid>/<date>/<satellite>/
 ```
 
-Each file is named
-`<PRODUCT>_S2_<grid>_<date>_<satellite>.tif`, where `<PRODUCT>` is one of
-`LAI`, `FAPAR`, `FCOVER`, or `ALBEDO`. If the desired output subfolder is
+Each file uses the metadata filename, replacing the leading `metadata` with
+`LAI`, `FAPAR`, `FCOVER`, or `ALBEDO` and `.json` with `.tif`. For example,
+`metadata_<SAFE-name>.json` produces `<PRODUCT>_<SAFE-name>.tif`.
+If the desired output subfolder is
 `<grid>/<date>/<satellite>/LAI_results/`, update the existing
 `ProcessedProducts/LeafAreaIndex` destination prefix accordingly. The output
 bucket is currently hard-coded as `sentinel-2-ard` in `vegIndices.py`.
