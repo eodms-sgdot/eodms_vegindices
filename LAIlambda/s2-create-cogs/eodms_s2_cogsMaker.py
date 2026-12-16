@@ -4,6 +4,7 @@ import os
 import requests
 import math
 import io
+from io import StringIO
 import zipfile
 import json
 from datetime import date, datetime
@@ -26,6 +27,46 @@ s3 = boto3.client("s3")
 Input_BUCKET=os.environ["Input_BUCKET"] #sentinel-2-ard
 Input_PREFIX=os.environ["Input_PREFIX"] #s2-ard-input/Input_COG_Images
 
+def start_a_new_cloud_meta_csv_record(metadataCSVFileName):
+    s3_key = metadataCSVFileName
+    csv_buffer = StringIO() #RAM buffer
+    writer = csv.writer(csv_buffer)
+    writer.writerow([
+    'safeFileName', 'cloud_percent', 'crs', 'sza', 'vza', 'saa', 'vaa', 'scale', 'offset'
+    ])
+
+    s3.put_object(
+        Bucket=Input_BUCKET,
+        Key=s3_key,
+        Body=csv_buffer.getvalue(),
+        ContentType='text/csv'
+        )
+    print(f"CSV created in s3://{Input_BUCKET}/{s3_key}")   
+
+def write_to_csv(filename, data):
+    key = filename
+
+    # Read existing CSV
+    obj = s3.get_object(Bucket=Input_BUCKET, Key=key)
+    existing_csv = obj['Body'].read().decode('utf-8')
+
+    # Load into buffer
+    buffer = StringIO(existing_csv)
+
+    # Move cursor to end
+    buffer.seek(0, 2)
+
+    writer = csv.writer(buffer)
+
+    writer.writerow(data)
+    # Upload updated CSV
+    s3.put_object(
+    Bucket=Input_BUCKET,
+    Key=key,
+    Body=buffer.getvalue(),
+    ContentType='text/csv'
+    )
+
 def make_cog_from_safeZip(product_link, bands):
     safeFileName = None
     try:
@@ -33,6 +74,20 @@ def make_cog_from_safeZip(product_link, bands):
         print(f"{safe_path}: {cloud_percent}% cloud, {crs}, sza{sza}, vza{vza}, saa{saa}, vaa{vaa}")
         safeFileName_withSAFE_Ext = os.path.basename(safe_path)
         safeFileName = os.path.splitext(safeFileName_withSAFE_Ext)[0]
+
+        grid_str = safeFileName[39:44] 
+        metadataCSVFileName = f"{Input_PREFIX}/{grid_str}/{grid_str}_cloud_percent_and_metadata.csv"
+        print(f"CSV File is located at: {metadataCSVFileName}")
+        try:
+            s3.head_object(Bucket=Input_BUCKET, Key=metadataCSVFileName)
+        except s3.exceptions.ClientError as error:
+            if error.response["Error"]["Code"] == "404":
+                start_a_new_cloud_meta_csv_record(metadataCSVFileName)
+            else:
+                raise
+
+        table_data = [safeFileName, cloud_percent, crs, sza, vza, saa, vaa, scale, offset]
+        write_to_csv(metadataCSVFileName, table_data)
         metadata = {
         "product_name": safeFileName,
         "cloud_percent": cloud_percent,
